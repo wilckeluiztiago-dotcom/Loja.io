@@ -1,0 +1,309 @@
+version: '3.8'
+
+services:
+  # Banco de Dados Principal
+  postgres:
+    image: postgres:16-alpine
+    container_name: erp-postgres
+    environment:
+      POSTGRES_DB: erp_vestuario
+      POSTGRES_USER: erp_user
+      POSTGRES_PASSWORD: erp_password_2024
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+      - ./database/seeds.sql:/docker-entrypoint-initdb.d/02-seeds.sql
+    networks:
+      - erp-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erp_user"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Cache Redis
+  redis:
+    image: redis:7-alpine
+    container_name: erp-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - erp-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Mensageria RabbitMQ
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: erp-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: erp_user
+      RABBITMQ_DEFAULT_PASS: erp_password_2024
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - erp-network
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # API Gateway
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: erp-api-gateway
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - JWT_SECRET=seu_jwt_secret_super_seguro_2024
+      - AUTH_SERVICE_URL=http://auth-service:3001
+      - PRODUTOS_SERVICE_URL=http://produtos-service:3002
+      - PEDIDOS_SERVICE_URL=http://pedidos-service:3003
+      - ASSINATURAS_SERVICE_URL=http://assinaturas-service:3004
+      - AFILIADOS_SERVICE_URL=http://afiliados-service:3005
+      - AGENDAMENTO_SERVICE_URL=http://agendamento-service:3006
+      - LOJAS_SERVICE_URL=http://lojas-service:3007
+      - ANALYTICS_SERVICE_URL=http://analytics-service:3008
+      - IA_SERVICE_URL=http://ia-service:8000
+    depends_on:
+      - redis
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Autenticação
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    container_name: erp-auth-service
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=seu_jwt_secret_super_seguro_2024
+      - JWT_EXPIRES_IN=7d
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Produtos
+  produtos-service:
+    build:
+      context: ./services/produtos-service
+      dockerfile: Dockerfile
+    container_name: erp-produtos-service
+    ports:
+      - "3002:3002"
+    environment:
+      - NODE_ENV=development
+      - PORT=3002
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+      - RABBITMQ_URL=amqp://erp_user:erp_password_2024@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Pedidos
+  pedidos-service:
+    build:
+      context: ./services/pedidos-service
+      dockerfile: Dockerfile
+    container_name: erp-pedidos-service
+    ports:
+      - "3003:3003"
+    environment:
+      - NODE_ENV=development
+      - PORT=3003
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+      - RABBITMQ_URL=amqp://erp_user:erp_password_2024@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Assinaturas
+  assinaturas-service:
+    build:
+      context: ./services/assinaturas-service
+      dockerfile: Dockerfile
+    container_name: erp-assinaturas-service
+    ports:
+      - "3004:3004"
+    environment:
+      - NODE_ENV=development
+      - PORT=3004
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+      - RABBITMQ_URL=amqp://erp_user:erp_password_2024@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Afiliados
+  afiliados-service:
+    build:
+      context: ./services/afiliados-service
+      dockerfile: Dockerfile
+    container_name: erp-afiliados-service
+    ports:
+      - "3005:3005"
+    environment:
+      - NODE_ENV=development
+      - PORT=3005
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Agendamento
+  agendamento-service:
+    build:
+      context: ./services/agendamento-service
+      dockerfile: Dockerfile
+    container_name: erp-agendamento-service
+    ports:
+      - "3006:3006"
+    environment:
+      - NODE_ENV=development
+      - PORT=3006
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+      - RABBITMQ_URL=amqp://erp_user:erp_password_2024@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Multi-lojas
+  lojas-service:
+    build:
+      context: ./services/lojas-service
+      dockerfile: Dockerfile
+    container_name: erp-lojas-service
+    ports:
+      - "3007:3007"
+    environment:
+      - NODE_ENV=development
+      - PORT=3007
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de Analytics
+  analytics-service:
+    build:
+      context: ./services/analytics-service
+      dockerfile: Dockerfile
+    container_name: erp-analytics-service
+    ports:
+      - "3008:3008"
+    environment:
+      - NODE_ENV=development
+      - PORT=3008
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+
+  # Serviço de IA (Python)
+  ia-service:
+    build:
+      context: ./services/ia-service
+      dockerfile: Dockerfile
+    container_name: erp-ia-service
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DATABASE_URL=postgresql://erp_user:erp_password_2024@postgres:5432/erp_vestuario
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - erp-network
+    restart: unless-stopped
+    volumes:
+      - ./services/ia-service/modelos_treinados:/app/modelos_treinados
+
+  # Frontend React
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: erp-frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://localhost:3000
+    depends_on:
+      - api-gateway
+    networks:
+      - erp-network
+    restart: unless-stopped
+    volumes:
+      - ./frontend/src:/app/src
+
+networks:
+  erp-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  rabbitmq_data:
